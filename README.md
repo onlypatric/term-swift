@@ -145,3 +145,9 @@ programs and reach the whole file system. Hardened Runtime is on.
 
 - [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) by Miguel de Icaza,
   for terminal emulation
+
+## Roadmap
+
+- Add SSH with TouchID/password when logging in or viewing credentials
+- Update settings tab
+- Rework action bar
