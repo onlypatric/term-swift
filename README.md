@@ -149,5 +149,10 @@ programs and reach the whole file system. Hardened Runtime is on.
 ## Roadmap
 
 - Add SSH with TouchID/password when logging in or viewing credentials
+  - SSH credentials manager
 - Update settings tab
 - Rework action bar
+- Lock any terminal tab not just "sudo" ones
+- Editable scrollback (rn: 1000, goal: 500/1000/2500/5000/10000/25000/50000)
+- Tray Icon with active sessions (command, CWD, last status code)
+- One window only (or at least better manage multiple windows)

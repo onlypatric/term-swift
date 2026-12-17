@@ -61,7 +61,7 @@ final class TerminalSession: NSObject, Identifiable, LocalProcessTerminalViewDel
     @ObservationIgnored private var oscObservation: TerminalOscObservation?
 
     init(directory: String, foreground: NSColor) {
-        terminalView = MetalTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 500))
+        terminalView = MetalTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 500),options:TerminalOptions(scrollback:1_000))
         currentDirectory = directory
         super.init()
 
