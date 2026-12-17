@@ -32,6 +32,9 @@ ShellSwift is the app around it.
   layout (e.g. Option+5 → `~` on an Italian layout) and still works as Meta for
   word movement. Rendering uses Metal.
 
+The app icon is a hand-drawn olive prompt on dark paper, in
+`term-swift/Assets.xcassets/AppIcon.appiconset`.
+
 ## Requirements
 
 - macOS 27.3 or later
@@ -65,8 +68,10 @@ cd term-swift
 2. Xcode fetches the Swift packages (SwiftTerm and its dependencies)
    automatically. If it doesn't, choose **File › Packages › Resolve Package
    Versions**.
-3. Select the **term-swift** target, open **Signing & Capabilities**, and choose
-   your own team. The project is set to automatic signing.
+3. Select the **term-swift** target (it builds `ShellSwift.app`), open
+   **Signing & Capabilities**, and choose your own team. The project is set to
+   automatic signing. You may also want to change the bundle identifier
+   (`app.shellswift.ShellSwift`) to one you own.
 4. Press **⌘R**.
 
 The first time you build, Xcode may ask you to trust SwiftTerm's build-tool
@@ -78,7 +83,7 @@ plugin. Choose **Trust & Enable**.
 xcodebuild -project term-swift.xcodeproj -scheme term-swift \
   -configuration Release -derivedDataPath build \
   -skipPackagePluginValidation build
-open build/Build/Products/Release/term-swift.app
+open build/Build/Products/Release/ShellSwift.app
 ```
 
 `-skipPackagePluginValidation` lets SwiftTerm's build-tool plugin run without
