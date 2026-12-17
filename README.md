@@ -139,6 +139,7 @@ programs and reach the whole file system. Hardened Runtime is on.
 - Scrolling moves a whole line at a time. SwiftTerm on macOS doesn't do
   pixel-smooth scrolling.
 - Shell integration is zsh-only for now.
+- I don't plan on supporting Windows, Linux or optimizing for any other MacOS device, it's a personal project.
 
 ## Acknowledgements
 
