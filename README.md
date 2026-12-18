@@ -14,6 +14,10 @@ ShellSwift is the app around it.
 - **Several terminals per window.** A sidebar lists every terminal; each one
   keeps running while another is selected. Drag rows to reorder them, hover a
   row to close it, or use ⌘T / ⌥⌘W.
+- **Move terminals between windows.** Drag a row from one window's sidebar into
+  another window. The running shell moves with it, keeping its scrollback and
+  any command in progress, and the target window shows a "Move here" cue while
+  you hover. It works on a window with no terminals too.
 - **Shell-aware title bar.** The title shows the current directory, a status
   dot for the last command (green for success, red for failure, a ring while
   something is running) and the running command underneath. The sidebar shows
@@ -126,7 +130,7 @@ programs and reach the whole file system. Hardened Runtime is on.
 | --- | --- |
 | `term-swift/MyApp.swift` | App entry point, window and Settings scenes, File menu commands |
 | `term-swift/ContentView.swift` | Split view, sidebar, title bar, lock screen, glass window setup |
-| `term-swift/TerminalStore.swift` | The terminals in a window: create, close, select, reorder |
+| `term-swift/TerminalStore.swift` | The terminals in a window: create, close, select, reorder, move between windows |
 | `term-swift/TerminalSession.swift` | One shell: process, OSC parsing, `sudo` detection, lock state |
 | `term-swift/ShellTerminalView.swift` | Hosts SwiftTerm's Metal-backed view in SwiftUI; click-to-focus fix |
 | `term-swift/ZshIntegration.swift` | Writes the zsh `ZDOTDIR` shim with the OSC 7 / 133 hooks |
@@ -139,20 +143,12 @@ programs and reach the whole file system. Hardened Runtime is on.
 - Scrolling moves a whole line at a time. SwiftTerm on macOS doesn't do
   pixel-smooth scrolling.
 - Shell integration is zsh-only for now.
+- Dragging a terminal onto empty space doesn't open it in a new window. SwiftUI
+  reports that drop as a plain cancel, which can't be told apart from pressing
+  Escape. Open a new window with ⌘N and drag the terminal into it.
 - I don't plan on supporting Windows, Linux or optimizing for any other MacOS device, it's a personal project.
 
 ## Acknowledgements
 
 - [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) by Miguel de Icaza,
   for terminal emulation
-
-## Roadmap
-
-- Add SSH with TouchID/password when logging in or viewing credentials
-  - SSH credentials manager
-- Update settings tab
-- Rework action bar
-- Lock any terminal tab not just "sudo" ones
-- Editable scrollback (rn: 1000, goal: 500/1000/2500/5000/10000/25000/50000)
-- Tray Icon with active sessions (command, CWD, last status code)
-- One window only (or at least better manage multiple windows)

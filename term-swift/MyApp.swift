@@ -2,20 +2,16 @@ import SwiftUI
 
 @main struct MyApp: App {
     @State private var settings = AppSettings()
+    @State private var sshCredentials = SSHCredentialStore()
 
     var body: some Scene {
         WindowGroup {
             ContentView()
                 .environment(settings)
+                .environment(sshCredentials)
         }
         .commands {
             TerminalCommands(settings: settings)
-        }
-
-        // Adds "Settings…" (⌘,) to the app menu.
-        Settings {
-            SettingsView()
-                .environment(settings)
         }
     }
 }
@@ -26,6 +22,15 @@ private struct TerminalCommands: Commands {
     @FocusedValue(\.terminalStore) private var store
 
     var body: some Commands {
+        // Settings live in a pane of the window, not a separate window.
+        CommandGroup(replacing: .appSettings) {
+            Button("Settings…") {
+                withAnimation(.smooth) { store?.pane = .settings }
+            }
+            .keyboardShortcut(",")
+            .disabled(store == nil)
+        }
+
         CommandGroup(after: .newItem) {
             Button("New Terminal") {
                 store?.newSession(settings: settings)

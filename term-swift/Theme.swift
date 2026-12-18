@@ -99,6 +99,56 @@ struct OliveButtonStyle: ButtonStyle {
     }
 }
 
+/// Colors and fonts for the app's own panes (SSH connections, settings, locks):
+/// always the Expressive look. The window theme only decides whether cards are
+/// opaque paper (Expressive) or translucent, so the glass shows through.
+struct ThemePalette {
+    let theme: AppTheme
+
+    private var isTranslucent: Bool { theme.usesGlass }
+
+    var primary: Color { ExpressiveStyle.cream }
+    var secondary: Color { ExpressiveStyle.muted }
+    var accent: Color { ExpressiveStyle.olive }
+    var danger: Color { ExpressiveStyle.brick }
+    /// Cards and raised surfaces.
+    var surface: Color { isTranslucent ? ExpressiveStyle.raised.opacity(0.78) : ExpressiveStyle.raised }
+    /// Text fields and wells, sunk below a card.
+    var field: Color { isTranslucent ? ExpressiveStyle.paper.opacity(0.6) : ExpressiveStyle.paper }
+    var rule: Color { isTranslucent ? ExpressiveStyle.rule.opacity(1.4) : ExpressiveStyle.rule }
+
+    func title(_ size: CGFloat) -> Font { ExpressiveStyle.titleFont(size: size) }
+    func mono(_ size: CGFloat) -> Font { ExpressiveStyle.monoFont(size: size) }
+}
+
+/// A hand-drawn dashed outline button, the quiet counterpart to `OliveButtonStyle`.
+struct QuietButtonStyle: ButtonStyle {
+    let palette: ThemePalette
+    var isDestructive = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        let tint = isDestructive ? palette.danger : palette.primary
+        configuration.label
+            .font(.body.weight(.medium))
+            .foregroundStyle(tint)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .overlay {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(tint.opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+            }
+            .opacity(configuration.isPressed ? 0.6 : 1)
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+}
+
+extension View {
+    /// The main action: an olive filled button.
+    func primaryButton() -> some View {
+        buttonStyle(OliveButtonStyle())
+    }
+}
+
 /// Shared terminal defaults.
 enum TerminalDefaults {
     static let fontFamily = "JetBrainsMono Nerd Font"

@@ -1,11 +1,11 @@
 import SwiftUI
-import LocalAuthentication
 
 struct ContentView: View {
     @Environment(AppSettings.self) private var settings
     @Environment(\.appearsActive) private var appearsActive
     @State private var store = TerminalStore()
-
+    /// A terminal from another window is being dragged over this window.
+    @State private var isReceivingMove = false
     private var isExpressive: Bool { settings.theme == .expressive }
 
     var body: some View {
@@ -23,6 +23,46 @@ struct ContentView: View {
                 ExpressiveStyle.paper.ignoresSafeArea()
             }
         }
+        // The whole window accepts a terminal dragged from another window,
+        // so it also works when this one is empty.
+        .dropDestination(for: TerminalDrag.self) { items, _ in
+            isReceivingMove = false
+            for item in items { store.adopt(sessionID: item.id) }
+        }
+        // Light up only when the dragged terminal comes from another window;
+        // dragging inside this one is plain reordering.
+        .onDropSessionUpdated { session in
+            switch session.phase {
+            case .entering, .active:
+                let ids = session.localSession?.draggedItemIDs(for: TerminalSession.ID.self) ?? []
+                let isForeign = ids.contains { id in !store.sessions.contains { $0.id == id } }
+                withAnimation(.snappy(duration: 0.2)) { isReceivingMove = isForeign }
+            default:
+                withAnimation(.snappy(duration: 0.2)) { isReceivingMove = false }
+            }
+        }
+        .overlay {
+            if isReceivingMove {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(ExpressiveStyle.olive.opacity(0.12))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(ExpressiveStyle.olive,
+                                          style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+                    }
+                    .overlay {
+                        Label("Move here", systemImage: "arrow.down.to.line")
+                            .font(ExpressiveStyle.titleFont(size: 15))
+                            .foregroundStyle(ExpressiveStyle.cream)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(ExpressiveStyle.raised, in: Capsule())
+                    }
+                    .padding(6)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
+        }
         .tint(isExpressive ? ExpressiveStyle.olive : nil)
         .frame(minWidth: 640, minHeight: 360)
         // Remove the default opaque window background so the glass shows.
@@ -36,31 +76,57 @@ struct ContentView: View {
         // coming back asks for Touch ID. Locking happens on the way out (not on
         // return) so the Touch ID panel itself can't cause a relock loop.
         .onChange(of: appearsActive) { _, active in
-            if !active { store.selectedSession?.lockIfPrivileged() }
+            if !active { store.selectedSession?.lockOnLeave() }
         }
         // End the window's shells when it closes.
         .onDisappear { store.closeAll() }
         // Push text color changes to terminals that aren't currently visible too.
         .onChange(of: settings.foregroundColor) { store.apply(settings) }
+        // Resize the history of terminals that are already open.
+        .onChange(of: settings.scrollbackLines) { store.apply(settings) }
     }
 
     @ViewBuilder
     private var detail: some View {
-        if let session = store.selectedSession {
+        if let pane = store.pane {
+            Group {
+                switch pane {
+                case .connections:
+                    SSHManagerView(store: store, theme: settings.theme, openingID: store.managerTarget) {
+                        store.pane = nil
+                    }
+                    .id(store.managerTarget)
+                case .settings:
+                    SettingsPane(theme: settings.theme)
+                }
+            }
+            // Panes draw their own header under the system title bar.
+            .ignoresSafeArea(.container, edges: .top)
+        } else if let session = store.selectedSession {
             VStack(spacing: 0) {
                 TitleBarView(session: session, theme: settings.theme)
                 if session.isLocked {
                     // The terminal view isn't hosted at all while locked, so it
                     // can't be seen or receive keystrokes.
                     LockedTerminalView(session: session, theme: settings.theme)
+                        .environment(\.colorScheme, .dark)
                         .id(session.id)
+                } else if let ssh = session.ssh, ssh.hidesTerminal {
+                    // Logging in over SSH: Touch ID, progress, or what went wrong.
+                    SSHStatusView(session: session, connection: ssh, store: store, theme: settings.theme) {
+                        store.showConnections(editing: ssh.credential.id)
+                    }
+                    .environment(\.colorScheme, .dark)
+                    .id(session.id)
                 } else {
                     ShellTerminalView(session: session, foreground: settings.nsForegroundColor)
                         // A new host per session, so switching re-parents the right terminal.
                         .id(session.id)
                         .padding([.horizontal, .bottom], 12)
+                        .transition(.opacity)
                 }
             }
+            .animation(.smooth(duration: 0.4), value: session.ssh?.phase)
             // Our own title bar replaces the system one, so extend under it.
             .ignoresSafeArea(.container, edges: .top)
         } else if isExpressive {
@@ -97,7 +163,9 @@ private struct TerminalSidebar: View {
                 .padding(.bottom, 24)
 
             ScrollView {
-                LazyVStack(spacing: 4) {
+                // A plain VStack, not a lazy one: a lazy stack reports every
+                // dragged row's ID twice while the reorder placeholder is up.
+                VStack(spacing: 4) {
                     ForEach(store.sessions) { session in
                         row(for: session)
                     }
@@ -107,14 +175,23 @@ private struct TerminalSidebar: View {
                 .reorderContainer(for: TerminalSession.self) { difference in
                     withAnimation(.snappy) { store.reorder(difference) }
                 }
+                // Rows can also be dragged into another window's sidebar.
+                .dragContainer(for: TerminalDrag.self) { ids in
+                    ids.map { TerminalDrag(id: $0) }
+                }
                 .padding(.horizontal, 10)
             }
+
+            footer
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(ExpressiveStyle.paper.ignoresSafeArea())
         // Lives in the sidebar's part of the toolbar, next to the sidebar
         // toggle, so it's only shown while the sidebar is open.
         .toolbar {
+            ToolbarItem {
+                SSHMenu(store: store, onManage: { store.showConnections() }, onConnect: { store.pane = nil })
+            }
             ToolbarItem {
                 Button {
                     store.newSession(settings: settings)
@@ -127,14 +204,72 @@ private struct TerminalSidebar: View {
         .environment(\.colorScheme, .dark)
     }
 
+    /// Pinned under the terminal list: buttons that open window panes.
+    private var footer: some View {
+        VStack(spacing: 2) {
+            paneButton("SSH Connections", symbol: "network", pane: .connections) { store.showConnections() }
+            paneButton("Settings", symbol: "gearshape", pane: .settings) {
+                withAnimation(.smooth) { store.pane = .settings }
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 10)
+        .overlay(alignment: .top) {
+            Rectangle().fill(ExpressiveStyle.rule).frame(height: 1).padding(.horizontal, 18)
+        }
+    }
+
+    private func paneButton(_ title: LocalizedStringKey, symbol: String, pane: TerminalStore.Pane,
+                            action: @escaping () -> Void) -> some View {
+        let isSelected = store.pane == pane
+        return Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: symbol)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(ExpressiveStyle.olive)
+                    .frame(width: 15)
+                Text(title)
+                    .font(ExpressiveStyle.titleFont(size: 14))
+                    .foregroundStyle(ExpressiveStyle.cream)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(ExpressiveStyle.raised)
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(ExpressiveStyle.oliveInk.opacity(0.55), lineWidth: 1)
+                        }
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
     private func row(for session: TerminalSession) -> some View {
         SessionRow(
             session: session,
-            isSelected: store.selectedID == session.id,
-            onSelect: { store.selectedID = session.id },
+            isSelected: store.pane == nil && store.selectedID == session.id,
+            onSelect: {
+                // Also covers clicking the already selected terminal while
+                // a pane is open.
+                store.pane = nil
+                store.selectedID = session.id
+            },
             onClose: { store.close(session) }
         )
+        .draggable(containerItemID: session.id)
         .contextMenu {
+            if session.ssh == nil && !session.hasUsedPrivilege {
+                Button(session.isLockArmed ? "Stop Locking When I Leave" : "Lock When I Leave") {
+                    session.toggleLockArmed()
+                }
+            }
             Button("Close Terminal", role: .destructive) { store.close(session) }
         }
     }
@@ -151,6 +286,45 @@ private struct SessionRow: View {
 
     @State private var isHovering = false
 
+    private func sshStatus(for ssh: SSHConnection) -> String {
+        switch ssh.phase {
+        case .authenticating: String(localized: "Waiting for Touch ID…")
+        case .connecting: String(localized: "Connecting…")
+        case .failed: String(localized: "Couldn't connect")
+        case .connected: ssh.credential.destination
+        }
+    }
+
+    /// Switches "lock when I leave" for this terminal. Terminals that ran sudo
+    /// lock regardless, so for them it's shown on and can't be turned off.
+    private var lockButton: some View {
+        let enforced = session.hasUsedPrivilege
+        let isOn = session.isLockArmed || enforced
+        let help: LocalizedStringKey = if enforced {
+            "Locks when you leave: this terminal ran sudo"
+        } else if isOn {
+            "Stop locking when you leave"
+        } else {
+            "Lock when you leave (Touch ID to come back)"
+        }
+        return Button {
+            withAnimation(.snappy) { session.toggleLockArmed() }
+        } label: {
+            Image(systemName: isOn ? "lock.fill" : "lock.open")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(ExpressiveStyle.olive)
+                .frame(width: 24, height: 24)
+                .background(ExpressiveStyle.olive.opacity(isOn ? 0.24 : 0.12), in: Circle())
+                .contentShape(Circle())
+                .contentTransition(.symbolEffect(.replace))
+        }
+        .buttonStyle(.plain)
+        .disabled(enforced)
+        .help(help)
+        .accessibilityLabel(help)
+        .accessibilityValue(isOn ? Text("On") : Text("Off"))
+    }
+
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             StatusDot(session: session, style: .expressive)
@@ -161,11 +335,12 @@ private struct SessionRow: View {
                         .font(ExpressiveStyle.titleFont(size: 16))
                         .foregroundStyle(ExpressiveStyle.cream)
                         .lineLimit(1)
-                    if session.isLocked {
-                        Image(systemName: "lock.fill")
+                    if session.isLocked || session.locksWhenLeft {
+                        // Solid while locked; an outline means it locks when you leave.
+                        Image(systemName: session.isLocked ? "lock.fill" : "lock")
                             .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(ExpressiveStyle.olive)
-                            .accessibilityLabel("Locked")
+                            .foregroundStyle(session.isLocked ? ExpressiveStyle.olive : ExpressiveStyle.muted)
+                            .accessibilityLabel(session.isLocked ? Text("Locked") : Text("Locks when you leave"))
                     }
                 }
                 if session.isLocked {
@@ -173,12 +348,24 @@ private struct SessionRow: View {
                     Text("Locked")
                         .font(ExpressiveStyle.monoFont(size: 11))
                         .foregroundStyle(ExpressiveStyle.muted)
+                } else if let ssh = session.ssh, ssh.phase != .connected {
+                    // An SSH tab that's still logging in, or couldn't.
+                    Text(sshStatus(for: ssh))
+                        .font(ExpressiveStyle.monoFont(size: 11))
+                        .foregroundStyle(ssh.isFailed ? ExpressiveStyle.brick : ExpressiveStyle.olive)
+                        .lineLimit(1)
                 } else if let command = session.recentCommand {
                     Text(command)
                         .font(ExpressiveStyle.monoFont(size: 11))
                         .foregroundStyle(session.runningCommand != nil
                                          ? ExpressiveStyle.olive
                                          : ExpressiveStyle.muted)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                } else if let ssh = session.ssh {
+                    Text(ssh.credential.destination)
+                        .font(ExpressiveStyle.monoFont(size: 11))
+                        .foregroundStyle(ExpressiveStyle.muted)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
@@ -189,17 +376,21 @@ private struct SessionRow: View {
         // reflow the row.
         .overlay(alignment: .trailing) {
             if isHovering {
-                Button(action: onClose) {
-                    Image(systemName: "trash")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(ExpressiveStyle.brick)
-                        .frame(width: 24, height: 24)
-                        .background(ExpressiveStyle.brick.opacity(0.14), in: Circle())
-                        .contentShape(Circle())
+                HStack(spacing: 6) {
+                    // SSH tabs always lock, so only local terminals get the switch.
+                    if session.ssh == nil { lockButton }
+                    Button(action: onClose) {
+                        Image(systemName: "trash")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(ExpressiveStyle.brick)
+                            .frame(width: 24, height: 24)
+                            .background(ExpressiveStyle.brick.opacity(0.14), in: Circle())
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Close Terminal")
+                    .accessibilityLabel("Close Terminal")
                 }
-                .buttonStyle(.plain)
-                .help("Close Terminal")
-                .accessibilityLabel("Close Terminal")
                 .transition(.opacity)
             }
         }
@@ -238,7 +429,9 @@ private struct StatusDot: View {
     let style: Style
 
     private var fill: Color {
-        switch (session.lastExitCode, style) {
+        // A login that failed reads as a failure, like a failed command.
+        if session.ssh?.isFailed == true { return style == .expressive ? ExpressiveStyle.brick : .red }
+        return switch (session.lastExitCode, style) {
         case (nil, .system): .secondary.opacity(0.5)
         case (nil, .expressive): ExpressiveStyle.rule
         case (0?, .system): .green
@@ -248,11 +441,20 @@ private struct StatusDot: View {
         }
     }
 
+    /// A ring means something is running: a command, or a login in progress.
+    private var isBusy: Bool {
+        session.runningCommand != nil || session.ssh?.isWorking == true
+    }
+
     private var ringColor: Color {
         style == .expressive ? ExpressiveStyle.olive : .accentColor
     }
 
     private var description: String {
+        if let ssh = session.ssh {
+            if ssh.isFailed { return String(localized: "Couldn't connect") }
+            if ssh.isWorking { return String(localized: "Connecting") }
+        }
         if let command = session.runningCommand, !session.isLocked {
             return String(localized: "Running \(command)")
         }
@@ -268,7 +470,7 @@ private struct StatusDot: View {
             .fill(fill)
             .frame(width: 9, height: 9)
             .overlay {
-                if session.runningCommand != nil {
+                if isBusy {
                     Circle()
                         .strokeBorder(ringColor, lineWidth: 1.5)
                         .frame(width: 15, height: 15)
@@ -307,7 +509,8 @@ private struct TitleBarView: View {
     /// title bar doesn't jump.
     private func commandLine(font: Font, color: Color) -> some View {
         // Hidden while locked, so the command isn't revealed.
-        let command = session.isLocked ? nil : session.runningCommand
+        // For an SSH tab with nothing running, show where it's connected to.
+        let command = session.isLocked ? nil : (session.runningCommand ?? session.ssh?.credential.destination)
         return Text(command ?? " ")
             .font(font)
             .foregroundStyle(color)
@@ -366,154 +569,32 @@ private struct TitleBarView: View {
 // MARK: - Lock
 
 /// Shown in place of a terminal that ran sudo, after the user left it. Touch ID
-/// runs inline in the window via `LocalAuthenticationView` (no system alert).
-/// "Use Password" falls back to the standard system prompt, e.g. with the lid
-/// closed or no Touch ID sensor.
+/// runs inline in the window (no system alert); "Use Password…" falls back to
+/// the standard system prompt. The same panel is used to log in over SSH.
 private struct LockedTerminalView: View {
     let session: TerminalSession
     let theme: AppTheme
 
-    /// Bumped to recreate the Touch ID view, which starts a fresh evaluation.
-    @State private var attempt = 0
-    @State private var failureMessage: String?
-    /// Checked when the view appears, since it changes with the lid or a
-    /// Magic Keyboard being connected.
-    @State private var touchIDAvailable = LockedTerminalView.canUseTouchID()
-    @State private var isPulsing = false
-
-    private var isExpressive: Bool { theme == .expressive }
-    /// The inline Touch ID control inside a ring with a slow pulse, like a
-    /// target for your finger, plus a caption saying what to do. The ring is
-    /// always in the Expressive look (olive on warm paper), whatever the theme.
-    private var touchIDTarget: some View {
-        VStack(spacing: 14) {
-            ZStack {
-                // Outer pulse: draws the eye without being noisy.
-                Circle()
-                    .stroke(ExpressiveStyle.olive.opacity(0.35), lineWidth: 2)
-                    .scaleEffect(isPulsing ? 1.18 : 1)
-                    .opacity(isPulsing ? 0 : 1)
-                Circle()
-                    .fill(ExpressiveStyle.raised)
-                Circle()
-                    .strokeBorder(ExpressiveStyle.olive, lineWidth: 1.5)
-                Circle()
-                    .strokeBorder(ExpressiveStyle.oliveInk.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                    .padding(7)
-
-                LocalAuthenticationView(
-                    reason: Text("unlock a terminal that used administrator privileges")
-                ) { result in
-                    switch result {
-                    case .success:
-                        session.unlock()
-                    case .failure(let error):
-                        failureMessage = message(for: error)
-                    }
-                } label: {
-                    EmptyView()
-                }
-                // Smaller than the rings, so they frame the fingerprint
-                // rather than overlap it.
-                .controlSize(.regular)
-                .id(attempt)
-            }
-            .frame(width: 112, height: 112)
-            .onAppear {
-                withAnimation(.easeOut(duration: 1.6).repeatForever(autoreverses: false)) {
-                    isPulsing = true
-                }
-            }
-
-            Text("Touch the sensor to unlock")
-                .font(.callout.weight(.medium))
-                .foregroundStyle(isExpressive ? ExpressiveStyle.cream : .primary)
-        }
-    }
-
-    /// Whether Touch ID (or an Apple Watch) can authenticate right now.
-    private static func canUseTouchID() -> Bool {
-        LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometricsOrCompanion, error: nil)
-    }
-
     var body: some View {
-        VStack(spacing: 16) {
-            VStack(spacing: 6) {
-                Text("This terminal ran sudo")
-                    .font(isExpressive ? ExpressiveStyle.titleFont(size: 20) : .title3.weight(.semibold))
-                    .foregroundStyle(isExpressive ? ExpressiveStyle.cream : .primary)
-                Text("Unlock to see it again.")
-                    .foregroundStyle(isExpressive ? ExpressiveStyle.muted : .secondary)
-            }
-            .multilineTextAlignment(.center)
-
-            // Only offer Touch ID when the Mac can do it right now (no sensor,
-            // lid closed, nothing enrolled…). Otherwise the password button is
-            // the only way in.
-            if touchIDAvailable {
-                touchIDTarget
-            }
-
-            if let failureMessage {
-                Text(failureMessage)
-                    .font(.callout)
-                    .foregroundStyle(isExpressive ? ExpressiveStyle.brick : .red)
-            }
-
-            HStack(spacing: 10) {
-                if touchIDAvailable {
-                    if failureMessage != nil {
-                        Button("Try Again") {
-                            failureMessage = nil
-                            attempt += 1
-                        }
-                    }
-                    Button("Use Password…", action: unlockWithPassword)
-                } else {
-                    // Without Touch ID, the password is the main action.
-                    Button("Unlock with Password…", action: unlockWithPassword)
-                        .buttonStyle(OliveButtonStyle())
-                }
-            }
-            .buttonStyle(.borderless)
-            .tint(isExpressive ? ExpressiveStyle.olive : nil)
-        }
-        .onAppear { touchIDAvailable = Self.canUseTouchID() }
-        .padding(36)
-        .frame(maxWidth: 380)
-        .overlay {
-            if isExpressive {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(ExpressiveStyle.rule, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(24)
-    }
-
-    /// Falls back to the system prompt, which also accepts the login password.
-    private func unlockWithPassword() {
-        Task {
-            do {
-                if try await LAContext().evaluatePolicy(
-                    .deviceOwnerAuthentication,
-                    localizedReason: String(localized: "unlock a terminal that used administrator privileges")
-                ) {
-                    session.unlock()
-                }
-            } catch {
-                failureMessage = message(for: error)
-            }
+        if session.hasUsedPrivilege {
+            panel(title: "This terminal ran sudo",
+                  reason: "unlock a terminal that used administrator privileges")
+        } else if session.ssh != nil {
+            panel(title: "This SSH session is locked", reason: "unlock an SSH session")
+        } else {
+            panel(title: "This terminal is locked", reason: "unlock a locked terminal")
         }
     }
 
-    private func message(for error: any Error) -> String? {
-        switch (error as? LAError)?.code {
-        case .userCancel, .systemCancel, .appCancel: String(localized: "Cancelled.")
-        case .biometryNotAvailable, .biometryNotEnrolled: String(localized: "Touch ID isn't available. Use your password instead.")
-        case .biometryLockout: String(localized: "Touch ID is locked. Use your password instead.")
-        default: String(localized: "Couldn't unlock. Try again.")
-        }
+    private func panel(title: LocalizedStringKey, reason: LocalizedStringResource) -> some View {
+        AuthenticationPanel(
+            title: title,
+            subtitle: "Unlock to see it again.",
+            caption: "Touch the sensor to unlock",
+            reason: reason,
+            theme: theme,
+            onSuccess: { session.unlock() }
+        )
     }
 }
 
@@ -572,6 +653,7 @@ private struct ExpressiveEmptyState: View {
 }
 
 // MARK: - Window configuration
+
 
 /// Makes the hosting `NSWindow` non-opaque with no title bar chrome and installs
 /// an `NSGlassEffectView` *behind* the window's content view. Because the glass
@@ -654,6 +736,7 @@ private struct GlassWindowConfigurator: NSViewRepresentable {
 #Preview {
     ContentView()
         .environment(AppSettings())
+        .environment(SSHCredentialStore(previewing: []))
 }
 
 #Preview("Expressive") {
@@ -662,4 +745,5 @@ private struct GlassWindowConfigurator: NSViewRepresentable {
     settings.theme = .expressive
     return ContentView()
         .environment(settings)
+        .environment(SSHCredentialStore(previewing: []))
 }

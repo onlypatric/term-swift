@@ -32,6 +32,7 @@ final class AppSettings {
         static let foreground = "terminalForegroundRGBA"
         static let directory = "defaultDirectory"
         static let theme = "theme"
+        static let scrollback = "scrollbackLines"
     }
 
     private let defaults: UserDefaults
@@ -50,6 +51,21 @@ final class AppSettings {
         didSet { defaults.set(theme.rawValue, forKey: Key.theme) }
     }
 
+    /// Lines of history each terminal keeps above the screen. 0 turns it off.
+    /// Applies to open terminals immediately.
+    var scrollbackLines: Int {
+        didSet {
+            let clamped = Self.clampScrollback(scrollbackLines)
+            if clamped != scrollbackLines { scrollbackLines = clamped; return }
+            defaults.set(scrollbackLines, forKey: Key.scrollback)
+        }
+    }
+
+    static let maxScrollback = 100_000
+
+    private static func clampScrollback(_ lines: Int) -> Int { min(max(lines, 0), maxScrollback) }
+    static let defaultScrollback = 1_000
+
     static let defaultForeground = Color(white: 0.9)
 
     init(defaults: UserDefaults = .standard) {
@@ -61,6 +77,8 @@ final class AppSettings {
         }
         defaultDirectory = defaults.string(forKey: Key.directory) ?? NSHomeDirectory()
         theme = defaults.string(forKey: Key.theme).flatMap(AppTheme.init(rawValue:)) ?? .glassClear
+        let savedScrollback = defaults.object(forKey: Key.scrollback) as? Int ?? Self.defaultScrollback
+        scrollbackLines = Self.clampScrollback(savedScrollback)
     }
 
     /// The directory to open new terminals in: the configured one if it still

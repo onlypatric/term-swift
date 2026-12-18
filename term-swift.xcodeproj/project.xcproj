@@ -20,8 +20,21 @@
     },
   ],
   "files": [
-    { "kind": "folder", "path": "term-swift", "target-membership": [ "term-swift" ] },
     {
+      "kind": "folder",
+      "path": "term-swift",
+      "target-membership": [
+        "term-swift",
+      ],
+      "membership-exceptions": [
+        {
+          "target": "term-swift",
+          "exclusions": [
+            "Info.plist",
+          ],
+        },
+      ],
+    }, {
       "kind": "group",
       "name": "Products",
       "children": [
@@ -57,6 +70,7 @@
         "ENABLE_PREVIEWS": "YES",
         "ENABLE_USER_SELECTED_FILES": "readonly",
         "GENERATE_INFOPLIST_FILE": "YES",
+        "INFOPLIST_FILE": "term-swift/Info.plist",
         "INFOPLIST_KEY_CFBundleDisplayName": "ShellSwift",
         "INFOPLIST_KEY_LSApplicationCategoryType": "public.app-category.developer-tools",
         "INFOPLIST_KEY_NSHumanReadableCopyright": "Copyright © 2026 ShellSwift",

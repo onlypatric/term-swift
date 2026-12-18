@@ -31,10 +31,24 @@ final class TerminalSession: NSObject, Identifiable, LocalProcessTerminalViewDel
     /// Whether the terminal is hidden behind a Touch ID lock.
     private(set) var isLocked = false
 
-    /// Locks the terminal if it has ever run a privileged command. Called when
-    /// the user leaves it: switching terminals or leaving the window.
-    func lockIfPrivileged() {
-        if hasUsedPrivilege { isLocked = true }
+    /// Whether the user asked this terminal to lock every time they leave it.
+    private(set) var isLockArmed = false
+
+    /// Whether leaving this terminal locks it: it ran sudo, the user armed the
+    /// lock, or it's a logged-in SSH session (those always lock).
+    var locksWhenLeft: Bool {
+        hasUsedPrivilege || isLockArmed || ssh?.phase == .connected
+    }
+
+    /// Turns "lock when I leave" on or off. Doesn't lock the terminal now.
+    func toggleLockArmed() {
+        isLockArmed.toggle()
+    }
+
+    /// Locks the terminal if it's one that locks. Called when the user leaves
+    /// it: switching terminals, opening a pane, or leaving the window.
+    func lockOnLeave() {
+        if locksWhenLeft { isLocked = true }
     }
 
     /// Unlocks after a successful authentication.
@@ -60,8 +74,18 @@ final class TerminalSession: NSObject, Identifiable, LocalProcessTerminalViewDel
     /// Keeps the OSC observation alive; it cancels when deallocated.
     @ObservationIgnored private var oscObservation: TerminalOscObservation?
 
-    init(directory: String, foreground: NSColor) {
-        terminalView = MetalTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 500),options:TerminalOptions(scrollback:1_000))
+    /// Set for terminals that run `ssh` instead of a local shell. ssh starts
+    /// once the saved password (if any) is unlocked, see `beginSSH`. The tab
+    /// ends when the connection ends, unless the login failed: then it stays
+    /// open to explain why.
+    let ssh: SSHConnection?
+
+    /// Name of the remote connection, if this is an SSH terminal.
+    var sshTitle: String? { ssh?.credential.displayName }
+
+    init(directory: String, foreground: NSColor, scrollback: Int = AppSettings.defaultScrollback, ssh: SSHConnection? = nil) {
+        self.ssh = ssh
+        terminalView = MetalTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 500),options: TerminalOptions(scrollback: scrollback))
         currentDirectory = directory
         super.init()
 
@@ -88,7 +112,33 @@ final class TerminalSession: NSObject, Identifiable, LocalProcessTerminalViewDel
             }
         }
 
-        startShell(in: directory)
+        // SSH terminals start later, from `beginSSH`.
+        if ssh == nil { startShell(in: directory) }
+    }
+
+    /// Starts ssh. With a `password`, ssh gets it through a helper instead of
+    /// asking on the terminal. The caller must have authenticated the user
+    /// first when the password came from the Keychain.
+    func beginSSH(password: String?) {
+        guard let ssh, !ssh.hasLaunched else { return }
+
+        var environment = Terminal.getEnvironmentVariables(termName: "xterm-256color")
+        if let password {
+            guard let askpass = SSHAskpass.environment(password: password) else {
+                ssh.fail(.helperUnavailable)
+                return
+            }
+            environment += askpass
+        }
+
+        ssh.beginConnecting()
+        terminalView.startProcess(
+            executable: "/usr/bin/ssh",
+            args: ssh.credential.arguments(logPath: ssh.logURL.path, usesSavedPassword: password != nil),
+            environment: environment,
+            execName: nil,
+            currentDirectory: currentDirectory ?? NSHomeDirectory()
+        )
     }
 
     private func startShell(in directory: String) {
@@ -114,18 +164,21 @@ final class TerminalSession: NSObject, Identifiable, LocalProcessTerminalViewDel
     /// Ends the shell process.
     func terminate() {
         terminalView.terminate()
+        ssh?.cleanup()
     }
 
     // MARK: Display
 
     /// The directory for display, with the home directory shown as `~`.
     var displayPath: String {
+        if let sshTitle { return sshTitle }
         guard let currentDirectory else { return "ShellSwift" }
         return (currentDirectory as NSString).abbreviatingWithTildeInPath
     }
 
     /// Short name for the sidebar: the last path component, or `~` for home.
     var shortName: String {
+        if let sshTitle { return sshTitle }
         let path = displayPath
         if path == "~" || path == "/" { return path }
         return (path as NSString).lastPathComponent
@@ -174,6 +227,8 @@ final class TerminalSession: NSObject, Identifiable, LocalProcessTerminalViewDel
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
 
     func processTerminated(source: TerminalView, exitCode: Int32?) {
+        // A login that failed keeps its tab, to show what went wrong.
+        if let ssh, ssh.processExited(status: exitCode) { return }
         onExit?()
     }
 }
